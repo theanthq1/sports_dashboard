@@ -1,0 +1,11 @@
+[functions.start-run]
+verify_jwt = true
+
+[functions.process-due-checks]
+verify_jwt = false
+
+[functions.update-statuses]
+verify_jwt = false
+
+[functions.update-results]
+verify_jwt = false

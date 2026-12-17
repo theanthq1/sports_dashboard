@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sports Lines Dashboard</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; }
+    body { margin: 0; background: #111827; color: #f3f4f6; }
+    main { max-width: 1100px; margin: 0 auto; padding: 32px 18px; }
+    h1 { margin: 0 0 8px; } p { color: #9ca3af; }
+    button, input, select { border: 0; border-radius: 8px; padding: 10px 12px; font: inherit; }
+    button { background: #2563eb; color: white; cursor: pointer; }
+    button.secondary { background: #374151; }
+    input, select { background: #1f2937; color: white; margin: 4px; }
+    .toolbar, .auth, .tabs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 18px 0; }
+    .tabs button.active { background: #059669; }
+    .card { background: #1f2937; border-radius: 12px; padding: 18px; margin: 12px 0; }
+    .card h2 { margin: 0 0 6px; font-size: 19px; }
+    .meta { color: #9ca3af; font-size: 14px; }
+    .status { display: inline-block; padding: 4px 8px; border-radius: 999px; background: #4b5563; font-size: 12px; text-transform: uppercase; }
+    .status.pre_game { background: #92400e; } .status.active { background: #0369a1; }
+    .status.result { background: #047857; }
+    .team-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+    .team-column { background: #111827; border-radius: 10px; padding: 14px; }
+    .team-role { color: #9ca3af; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+    .team-column h3 { margin: 4px 0 14px; font-size: 18px; }
+    .book-row { border-top: 1px solid #374151; padding: 10px 0 0; margin-top: 10px; }
+    .book-name { font-weight: 700; color: #f9fafb; }
+    .book-value { color: #d1d5db; font-size: 14px; margin-top: 4px; }
+    .book-value span { display: block; margin-top: 3px; }
+    .unchanged { color: #34d399; } .moved { color: #f87171; } .missing { color: #fbbf24; }
+    @media (max-width: 700px) { .team-columns { grid-template-columns: 1fr; } }
+    table { border-collapse: collapse; width: 100%; background: #1f2937; border-radius: 10px; overflow: hidden; }
+    th, td { text-align: left; padding: 10px; border-bottom: 1px solid #374151; }
+    #message { min-height: 22px; color: #fbbf24; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Sports Lines Dashboard</h1>
+  <p>Daily game monitoring and permanent graded results.</p>
+
+  <div class="auth">
+    <input id="email" type="email" placeholder="Email">
+    <input id="password" type="password" placeholder="Password">
+    <button id="login">Sign in</button>
+    <button id="signup" class="secondary">Create account</button>
+    <button id="github" class="secondary">Continue with GitHub</button>
+    <span id="user"></span>
+  </div>
+
+  <div class="toolbar">
+    <select id="sport"><option value="ncaabm">Men's college basketball</option><option value="nba">NBA</option></select>
+    <button id="run">Run today's games</button>
+    <button id="refresh" class="secondary">Refresh</button>
+  </div>
+  <div id="message"></div>
+
+  <div class="tabs">
+    <button id="todayTab" class="active">Today's Games</button>
+    <button id="gradedTab" class="secondary">Graded Results</button>
+  </div>
+  <section id="today"></section>
+  <section id="graded" hidden></section>
+</main>
+
+<script type="module">
+  import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+
+  // Replace these two values with the values from Supabase Project Settings → API.
+  const SUPABASE_URL = "https://prbajjedmmhierdcqrxp.supabase.co";
+  const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_Wn79IF1VsMunXfypmRx88w_gWwSEvxX";
+  const db = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+  const $ = (id) => document.getElementById(id);
+  const message = (text) => $("message").textContent = text;
+  const formatDate = (value) => new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  const easternDate = () => {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+    const part = (type) => parts.find((item) => item.type === type).value;
+    return `${part("year")}-${part("month")}-${part("day")}`;
+  };
+  const lineText = (value) => value === null || value === undefined ? "—" : (Number(value) > 0 ? `+${value}` : value);
+
+  async function login() {
+    const { error } = await db.auth.signInWithPassword({ email: $("email").value, password: $("password").value });
+    if (error) return message(error.message);
+    await loadToday(); message("Signed in.");
+  }
+  async function signup() {
+    const { error } = await db.auth.signUp({ email: $("email").value, password: $("password").value });
+    message(error ? error.message : "Account created. Sign in if email confirmation is disabled.");
+  }
+  async function loginWithGithub() {
+    if (window.location.origin === "null") {
+      return message("Open this page through a web address or local web server before using GitHub login.");
+    }
+    const { error } = await db.auth.signInWithOAuth({
+      provider: "github",
+      options: { redirectTo: window.location.origin }
+    });
+    if (error) message(error.message);
+  }
+  async function runToday() {
+    const { data, error } = await db.functions.invoke("start-run", { body: { sport: $("sport").value } });
+    message(error ? error.message : data.message || "Run started.");
+    await loadToday();
+  }
+  function renderGame(game, lines) {
+    const matching = lines.filter((line) => line.game_id === game.id);
+    const books = [["circa", "Circa"], ["pin", "Pinnacle"]];
+    const renderTeam = (role, team) => {
+      const bookRows = books.map(([code, name]) => {
+        const line = matching.find((item) => item.sportsbook === code && item.team === team);
+        if (!line) return `<div class="book-row"><div class="book-name">${name}</div><div class="book-value">No spread data</div></div>`;
+        return `<div class="book-row"><div class="book-name">${name}</div><div class="book-value"><span>Opening: ${lineText(line.opening_spread)}</span><span>15-minute: ${lineText(line.fifteen_minute_spread)}</span></div><div class="${line.line_status}">${line.line_status}</div></div>`;
+      }).join("");
+      return `<div class="team-column"><div class="team-role">${role}</div><h3>${team}</h3>${bookRows}</div>`;
+    };
+    const betLabel = game.bet ? `<div class="meta"><strong>Bet Type: ${game.bet.bet_type}</strong> · Favorite: ${game.bet.favorite_team} · Result: ${game.bet.bet_status}</div>` : "";
+    return `<article class="card"><h2>${game.away_team} at ${game.home_team}</h2><div class="meta">${formatDate(game.start_time)} · <span class="status ${game.game_status}">${game.game_status.replace("_", " ")}</span> · line: ${game.line_status}</div>${betLabel}<div class="team-columns">${renderTeam("Home", game.home_team)}${renderTeam("Away", game.away_team)}</div></article>`;
+  }
+  async function loadToday() {
+    const today = easternDate();
+    const { data: runs } = await db.from("runs").select("id").eq("run_date", today);
+    const runIds = (runs || []).map((run) => run.id);
+    const { data: games, error } = runIds.length
+      ? await db.from("games").select("*").in("run_id", runIds).order("start_time")
+      : { data: [], error: null };
+    if (error) return message(error.message);
+    const ids = (games || []).map((game) => game.id);
+    const { data: lines } = ids.length ? await db.from("game_lines").select("*").in("game_id", ids) : { data: [] };
+    const { data: bets } = ids.length ? await db.from("bets").select("*").in("game_id", ids) : { data: [] };
+    const betByGame = new Map((bets || []).map((bet) => [bet.game_id, bet]));
+    const gamesWithBets = (games || []).map((game) => ({ ...game, bet: betByGame.get(game.id) }));
+    $("today").innerHTML = gamesWithBets.length ? gamesWithBets.map((game) => renderGame(game, lines || [])).join("") : "<p>No games loaded. Click Run today's games.</p>";
+  }
+  async function loadGraded() {
+    const { data: games, error } = await db.from("games").select("*").eq("game_status", "result").order("start_time", { ascending: false });
+    if (error) return message(error.message);
+    const ids = (games || []).map((game) => game.id);
+    const { data: bets } = ids.length ? await db.from("bets").select("*").in("game_id", ids) : { data: [] };
+    const betByGame = new Map((bets || []).map((bet) => [bet.game_id, bet]));
+    $("graded").innerHTML = `<table><thead><tr><th>Date</th><th>Game</th><th>Bet Type</th><th>Favorite</th><th>Winner</th><th>Result</th><th>Score</th></tr></thead><tbody>${(games || []).map((game) => { const bet = betByGame.get(game.id); return `<tr><td>${formatDate(game.start_time)}</td><td>${game.away_team} at ${game.home_team}</td><td>${bet?.bet_type || "—"}</td><td>${bet?.favorite_team || "—"}</td><td>${game.winner || "—"}</td><td>${bet?.bet_status || "—"}</td><td>${game.away_score ?? "—"}–${game.home_score ?? "—"}</td></tr>`; }).join("")}</tbody></table>`;
+  }
+  $("login").onclick = login; $("signup").onclick = signup; $("github").onclick = loginWithGithub; $("run").onclick = runToday; $("refresh").onclick = loadToday;
+  $("todayTab").onclick = () => { $("today").hidden = false; $("graded").hidden = true; $("todayTab").classList.add("active"); $("gradedTab").classList.remove("active"); loadToday(); };
+  $("gradedTab").onclick = () => { $("today").hidden = true; $("graded").hidden = false; $("gradedTab").classList.add("active"); $("todayTab").classList.remove("active"); loadGraded(); };
+  db.auth.onAuthStateChange((_event, session) => { $("user").textContent = session?.user?.email || ""; });
+  loadToday();
+  setInterval(loadToday, 30000);
+</script>
+</body>
+</html>
